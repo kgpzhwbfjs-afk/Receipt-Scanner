@@ -188,7 +188,7 @@
     </div>
   </div>
 
-  <button class="export-btn" id="exportBtn">Export all as CSV</button>
+  <button class="export-btn" id="exportBtn">Export as 4 spreadsheets (.zip)</button>
 
   <div class="filter-row">
     <button class="filter-chip active" data-filter="All">All</button>
@@ -254,6 +254,7 @@
 </footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.0.4/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 const STORAGE_KEY = 'receiptBoxEntries';
 let pendingImage = null;
@@ -341,7 +342,8 @@ document.getElementById('cameraInput').addEventListener('change', async (ev) => 
     document.getElementById('statusText').textContent = 'Reading receipt…';
 
     try{
-      const { data } = await Tesseract.recognize(pendingImage, 'eng', {
+      const cleanedImage = await preprocessImage(pendingImage);
+      const { data } = await Tesseract.recognize(cleanedImage, 'eng', {
         logger: m => {
           if(m.status === 'recognizing text'){
             document.getElementById('statusText').textContent =
@@ -362,24 +364,72 @@ document.getElementById('cameraInput').addEventListener('change', async (ev) => 
   reader.readAsDataURL(file);
 });
 
+// Grayscale + contrast boost + upscale — noticeably improves OCR accuracy
+// on faded thermal-paper receipts and small print.
+function preprocessImage(dataUrl){
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = img.width < 1200 ? 1600 / img.width : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const d = imgData.data;
+      const contrast = 1.35;
+      const intercept = 128 * (1 - contrast);
+      for(let i = 0; i < d.length; i += 4){
+        const gray = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
+        let v = gray * contrast + intercept;
+        v = Math.max(0, Math.min(255, v));
+        d[i] = d[i+1] = d[i+2] = v;
+      }
+      ctx.putImageData(imgData, 0, 0);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 function parseReceipt(text){
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
 
-  // vendor: first substantial line, skip pure numbers/symbols
+  // vendor: scan the first several lines and pick the one that looks most
+  // like a business name — mostly letters, not a receipt/address/phone line,
+  // not dominated by digits or symbols (those are usually header garble or
+  // a store/register code that OCR mistakes for the top line).
+  const skipLinePattern = /\b(receipt|invoice|tel|phone|fax|www\.|http|street|st\.|ave|road|rd\.|blvd|suite|store\s?#|register|cashier)\b/i;
   let vendor = '';
-  for(const l of lines){
-    if(l.replace(/[^a-zA-Z]/g,'').length >= 3){ vendor = l; break; }
+  let bestScore = -1;
+  const candidateLines = lines.slice(0, 8);
+  for(const l of candidateLines){
+    const letters = (l.match(/[a-zA-Z]/g) || []).length;
+    const digits = (l.match(/[0-9]/g) || []).length;
+    if(letters < 3) continue;
+    if(skipLinePattern.test(l)) continue;
+    if(digits > letters) continue;
+    const score = letters - digits * 2;
+    if(score > bestScore){
+      bestScore = score;
+      vendor = l;
+    }
   }
-  vendor = vendor.slice(0, 40);
+  vendor = vendor.replace(/[^a-zA-Z0-9&'.,\-\s]/g, '').trim().slice(0, 40);
 
-  // date: look for common formats
+  // date: look for common formats, prefer one near a "date" label if present
   const dateRegexes = [
     /(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/,          // 2026-08-10
     /(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/,          // 08/10/2026
     /(\d{1,2})[-\/](\d{1,2})[-\/](\d{2})\b/         // 08/10/26
   ];
+  const labelledDateLines = lines.filter(l => /\bdate\b/i.test(l));
+  const searchOrder = [...labelledDateLines, ...lines];
   let isoDate = '';
-  for(const l of lines){
+  for(const l of searchOrder){
     for(const rx of dateRegexes){
       const m = l.match(rx);
       if(m){
@@ -522,24 +572,60 @@ document.getElementById('saveBtn').addEventListener('click', () => {
   render();
 });
 
-/* ---------- CSV export ---------- */
+/* ---------- CSV export: 4 separate spreadsheets, zipped ---------- */
 
-document.getElementById('exportBtn').addEventListener('click', () => {
-  const all = loadEntries().sort((a,b) => new Date(a.date) - new Date(b.date));
-  const entries = activeFilter === 'All' ? all : all.filter(e => e.fileUnder === activeFilter);
-  if(entries.length === 0){ alert('No receipts to export yet.'); return; }
+function csvField(v){
+  const s = String(v ?? '');
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
+}
 
-  let csv = 'Date,Vendor,File Under,Category,Total,GST\n';
-  entries.forEach(e => {
-    csv += `${e.date},"${(e.vendor||'').replace(/"/g,'""')}",${e.fileUnder||''},${e.category||''},${e.total},${e.tax}\n`;
+function buildSheet(fileUnder, entries){
+  const categories = CATEGORY_MAP[fileUnder] || [];
+  const hasCategories = fileUnder !== 'Personal';
+  const header = hasCategories
+    ? ['Date','Vendor', ...categories, 'GST']
+    : ['Date','Vendor','Total','GST'];
+
+  const rows = entries.map(e => {
+    if(hasCategories){
+      const catCells = categories.map(c => c === e.category ? e.total.toFixed(2) : '');
+      return [e.date, e.vendor, ...catCells, e.tax.toFixed(2)];
+    } else {
+      return [e.date, e.vendor, e.total.toFixed(2), e.tax.toFixed(2)];
+    }
   });
 
-  const blob = new Blob([csv], {type:'text/csv'});
+  return [header, ...rows].map(r => r.map(csvField).join(',')).join('\n');
+}
+
+document.getElementById('exportBtn').addEventListener('click', async () => {
+  const all = loadEntries().sort((a,b) => new Date(a.date) - new Date(b.date));
+  if(all.length === 0){ alert('No receipts to export yet.'); return; }
+
+  const buckets = ['Airbnb', 'Business – Use of Home', 'Business – Transactions', 'Personal'];
+  const fileNames = {
+    'Airbnb': 'airbnb',
+    'Business – Use of Home': 'business-use-of-home',
+    'Business – Transactions': 'business-transactions',
+    'Personal': 'personal'
+  };
+
+  const zip = new JSZip();
+  let any = false;
+  buckets.forEach(b => {
+    const entries = all.filter(e => e.fileUnder === b);
+    if(entries.length === 0) return;
+    any = true;
+    zip.file(`${fileNames[b]}.csv`, buildSheet(b, entries));
+  });
+
+  if(!any){ alert('No receipts to export yet.'); return; }
+
+  const blob = await zip.generateAsync({type:'blob'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const suffix = activeFilter === 'All' ? '' : '-' + activeFilter.toLowerCase().replace(/\s|–/g,'-');
-  a.download = `receipts${suffix}-${new Date().toISOString().slice(0,10)}.csv`;
+  a.download = `receipts-${new Date().toISOString().slice(0,10)}.zip`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
