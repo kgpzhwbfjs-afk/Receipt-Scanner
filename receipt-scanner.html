@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Receipt Box</title>
+<style>
+  :root{
+    --paper:#F6F3ED;
+    --ink:#2B2A28;
+    --moss:#5B6B4F;
+    --moss-deep:#3F4C36;
+    --clay:#B4623E;
+    --line:#DDD6C8;
+    --card:#FFFFFF;
+    --muted:#8A8579;
+    --danger:#A34433;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    padding-bottom:60px;
+    min-height:100vh;
+  }
+  .wrap{max-width:520px;margin:0 auto;padding:22px 18px 40px;}
+
+  header{
+    display:flex;align-items:baseline;justify-content:space-between;
+    margin-bottom:18px;
+  }
+  header h1{
+    font-family:Georgia,'Times New Roman',serif;
+    font-size:26px;font-weight:600;letter-spacing:-0.01em;margin:0;
+    color:var(--moss-deep);
+  }
+  header .tag{font-size:12px;color:var(--muted);}
+
+  .scan-btn{
+    display:flex;align-items:center;justify-content:center;gap:10px;
+    width:100%;padding:20px;
+    background:var(--moss-deep);color:#fff;
+    border:none;border-radius:16px;
+    font-size:17px;font-weight:600;
+    cursor:pointer;
+    box-shadow:0 4px 14px rgba(63,76,54,0.25);
+    transition:transform .15s ease, box-shadow .15s ease;
+  }
+  .scan-btn:active{transform:scale(0.98);box-shadow:0 2px 8px rgba(63,76,54,0.25);}
+  .scan-btn svg{width:22px;height:22px;flex-shrink:0;}
+
+  #cameraInput{display:none;}
+
+  .status{
+    margin-top:14px;padding:14px 16px;border-radius:12px;
+    background:#EFEAE0;color:var(--moss-deep);
+    font-size:14px;display:none;align-items:center;gap:10px;
+  }
+  .status.show{display:flex;}
+  .spinner{
+    width:16px;height:16px;border-radius:50%;
+    border:2px solid rgba(63,76,54,0.25);border-top-color:var(--moss-deep);
+    animation:spin .8s linear infinite;flex-shrink:0;
+  }
+  @keyframes spin{to{transform:rotate(360deg);}}
+
+  .summary{
+    display:grid;grid-template-columns:1fr 1fr;gap:10px;
+    margin:22px 0 6px;
+  }
+  .summary .box{
+    background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:14px 16px;
+  }
+  .summary .box .label{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);}
+  .summary .box .value{font-family:Georgia,serif;font-size:22px;margin-top:3px;color:var(--ink);}
+
+  .section-label{
+    margin:26px 0 10px;font-size:13px;font-weight:600;
+    text-transform:uppercase;letter-spacing:.06em;color:var(--muted);
+  }
+
+  .empty{
+    text-align:center;padding:40px 20px;color:var(--muted);font-size:14px;
+    border:1px dashed var(--line);border-radius:14px;
+  }
+
+  .receipt{
+    background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:14px 16px;margin-bottom:10px;
+  }
+  .receipt-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;}
+  .receipt-vendor{font-weight:600;font-size:15px;}
+  .receipt-date{font-size:12px;color:var(--muted);margin-top:2px;}
+  .receipt-total{font-family:Georgia,serif;font-size:17px;white-space:nowrap;}
+  .receipt-tax{font-size:12px;color:var(--moss-deep);margin-top:6px;}
+  .receipt-actions{display:flex;gap:14px;margin-top:10px;}
+  .receipt-actions button{
+    background:none;border:none;font-size:12px;color:var(--muted);
+    padding:4px 0;cursor:pointer;text-decoration:underline;
+  }
+  .receipt-actions button.danger{color:var(--danger);}
+
+  .export-btn{
+    width:100%;margin-top:22px;padding:14px;
+    background:var(--card);border:1px solid var(--line);border-radius:12px;
+    color:var(--ink);font-size:14px;font-weight:600;cursor:pointer;
+  }
+
+  .filter-row{
+    display:flex;gap:8px;margin-top:20px;overflow-x:auto;padding-bottom:2px;
+  }
+  .filter-chip{
+    flex-shrink:0;padding:8px 14px;border-radius:999px;border:1px solid var(--line);
+    background:var(--card);color:var(--muted);font-size:13px;font-weight:600;cursor:pointer;
+  }
+  .filter-chip.active{
+    background:var(--moss-deep);border-color:var(--moss-deep);color:#fff;
+  }
+
+  /* Review modal */
+  .overlay{
+    position:fixed;inset:0;background:rgba(43,42,40,0.55);
+    display:none;align-items:flex-end;justify-content:center;
+    z-index:50;
+  }
+  .overlay.show{display:flex;}
+  .sheet{
+    background:var(--paper);width:100%;max-width:520px;
+    border-radius:22px 22px 0 0;padding:22px 20px 28px;
+    max-height:88vh;overflow-y:auto;
+    animation:slideup .25s ease;
+  }
+  @keyframes slideup{from{transform:translateY(30px);opacity:0;}to{transform:translateY(0);opacity:1;}}
+  .sheet h2{font-family:Georgia,serif;font-size:20px;margin:0 0 4px;color:var(--moss-deep);}
+  .sheet .sub{font-size:13px;color:var(--muted);margin-bottom:18px;}
+  .field{margin-bottom:14px;}
+  .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px;text-transform:uppercase;letter-spacing:.04em;}
+  .field input, .field select{
+    width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:10px;
+    font-size:16px;background:#fff;color:var(--ink);
+  }
+  .field-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .thumb{width:100%;max-height:160px;object-fit:cover;border-radius:12px;margin-bottom:16px;border:1px solid var(--line);}
+  .sheet-actions{display:flex;gap:10px;margin-top:6px;}
+  .sheet-actions button{
+    flex:1;padding:14px;border-radius:12px;border:none;font-size:15px;font-weight:600;cursor:pointer;
+  }
+  .btn-save{background:var(--moss-deep);color:#fff;}
+  .btn-cancel{background:transparent;color:var(--muted);border:1px solid var(--line) !important;}
+
+  footer{
+    text-align:center;font-size:11px;color:var(--muted);margin-top:30px;line-height:1.6;
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>Receipt Box</h1>
+    <span class="tag" id="countTag">0 saved</span>
+  </header>
+
+  <label class="scan-btn" for="cameraInput">
+    <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><path d="M4 8a2 2 0 0 1 2-2h1.2a2 2 0 0 0 1.6-.8l.6-.8A2 2 0 0 1 11 3.6h2a2 2 0 0 1 1.6.8l.6.8a2 2 0 0 0 1.6.8H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8z"/><circle cx="12" cy="13" r="3.5"/></svg>
+    Scan a receipt
+  </label>
+  <input type="file" id="cameraInput" accept="image/*" capture="environment">
+
+  <div class="status" id="statusBox">
+    <div class="spinner"></div>
+    <span id="statusText">Reading receipt…</span>
+  </div>
+
+  <div class="summary">
+    <div class="box">
+      <div class="label">This month, spent</div>
+      <div class="value" id="monthTotal">$0.00</div>
+    </div>
+    <div class="box">
+      <div class="label">This month, GST</div>
+      <div class="value" id="monthTax">$0.00</div>
+    </div>
+  </div>
+
+  <button class="export-btn" id="exportBtn">Export all as CSV</button>
+
+  <div class="filter-row">
+    <button class="filter-chip active" data-filter="All">All</button>
+    <button class="filter-chip" data-filter="Business">Business</button>
+    <button class="filter-chip" data-filter="Airbnb">Airbnb</button>
+    <button class="filter-chip" data-filter="Personal">Personal</button>
+  </div>
+
+  <div class="section-label">Saved receipts</div>
+  <div id="list"></div>
+</div>
+
+<!-- Review / edit sheet -->
+<div class="overlay" id="overlay">
+  <div class="sheet">
+    <h2>Check the details</h2>
+    <div class="sub">Pulled straight off the receipt — fix anything that's off, then save.</div>
+    <img id="reviewThumb" class="thumb" src="" alt="">
+    <div class="field">
+      <label>Vendor</label>
+      <input type="text" id="fVendor">
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label>Date</label>
+        <input type="date" id="fDate">
+      </div>
+      <div class="field">
+        <label>Total ($)</label>
+        <input type="number" step="0.01" id="fTotal">
+      </div>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label>GST ($)</label>
+        <input type="number" step="0.01" id="fTax">
+      </div>
+      <div class="field">
+        <label>File under</label>
+        <select id="fCategory">
+          <option>Business</option>
+          <option>Airbnb</option>
+          <option>Personal</option>
+        </select>
+      </div>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn-cancel" id="cancelBtn">Discard</button>
+      <button class="btn-save" id="saveBtn">Save receipt</button>
+    </div>
+  </div>
+</div>
+
+<footer>
+  Everything here stays on this phone.<br>
+  Nothing is uploaded, emailed, or synced anywhere.
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.0.4/tesseract.min.js"></script>
+<script>
+const STORAGE_KEY = 'receiptBoxEntries';
+let pendingImage = null;
+
+function loadEntries(){
+  try{ return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); }
+  catch(e){ return []; }
+}
+function saveEntries(entries){
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+}
+
+function money(n){
+  return '$' + (isFinite(n) ? n : 0).toLocaleString('en-CA', {minimumFractionDigits:2, maximumFractionDigits:2});
+}
+
+let activeFilter = 'All';
+
+function render(){
+  const all = loadEntries().sort((a,b) => new Date(b.date) - new Date(a.date));
+  const entries = activeFilter === 'All' ? all : all.filter(e => e.category === activeFilter);
+  const list = document.getElementById('list');
+  document.getElementById('countTag').textContent = all.length + (all.length===1 ? ' saved' : ' saved');
+
+  if(entries.length === 0){
+    list.innerHTML = `<div class="empty">No ${activeFilter === 'All' ? '' : activeFilter.toLowerCase() + ' '}receipts yet.</div>`;
+  } else {
+    list.innerHTML = entries.map(e => `
+      <div class="receipt" data-id="${e.id}">
+        <div class="receipt-top">
+          <div>
+            <div class="receipt-vendor">${escapeHtml(e.vendor || 'Unknown vendor')}</div>
+            <div class="receipt-date">${formatDate(e.date)} · ${escapeHtml(e.category || 'Other')}</div>
+          </div>
+          <div class="receipt-total">${money(e.total)}</div>
+        </div>
+        <div class="receipt-tax">GST: ${money(e.tax)}</div>
+        <div class="receipt-actions">
+          <button onclick="deleteEntry('${e.id}')" class="danger">Delete</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  // month summary
+  const now = new Date();
+  const thisMonth = entries.filter(e => {
+    const d = new Date(e.date);
+    return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  });
+  const totalSum = thisMonth.reduce((s,e) => s + (parseFloat(e.total)||0), 0);
+  const taxSum = thisMonth.reduce((s,e) => s + (parseFloat(e.tax)||0), 0);
+  document.getElementById('monthTotal').textContent = money(totalSum);
+  document.getElementById('monthTax').textContent = money(taxSum);
+}
+
+function escapeHtml(s){
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+function formatDate(iso){
+  if(!iso) return 'No date';
+  const d = new Date(iso + 'T00:00:00');
+  if(isNaN(d)) return iso;
+  return d.toLocaleDateString('en-CA', {month:'short', day:'numeric', year:'numeric'});
+}
+
+function deleteEntry(id){
+  const entries = loadEntries().filter(e => e.id !== id);
+  saveEntries(entries);
+  render();
+}
+
+/* ---------- OCR + parsing ---------- */
+
+document.getElementById('cameraInput').addEventListener('change', async (ev) => {
+  const file = ev.target.files[0];
+  if(!file) return;
+
+  const reader = new FileReader();
+  reader.onload = async () => {
+    pendingImage = reader.result;
+    document.getElementById('statusBox').classList.add('show');
+    document.getElementById('statusText').textContent = 'Reading receipt…';
+
+    try{
+      const { data } = await Tesseract.recognize(pendingImage, 'eng', {
+        logger: m => {
+          if(m.status === 'recognizing text'){
+            document.getElementById('statusText').textContent =
+              'Reading receipt… ' + Math.round(m.progress*100) + '%';
+          }
+        }
+      });
+      const parsed = parseReceipt(data.text);
+      openReviewSheet(parsed, pendingImage);
+    } catch(err){
+      alert('Could not read that image. You can still add it and fill in the details by hand.');
+      openReviewSheet({vendor:'', date:'', total:'', tax:'', category:'Other'}, pendingImage);
+    } finally {
+      document.getElementById('statusBox').classList.remove('show');
+      ev.target.value = '';
+    }
+  };
+  reader.readAsDataURL(file);
+});
+
+function parseReceipt(text){
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+
+  // vendor: first substantial line, skip pure numbers/symbols
+  let vendor = '';
+  for(const l of lines){
+    if(l.replace(/[^a-zA-Z]/g,'').length >= 3){ vendor = l; break; }
+  }
+  vendor = vendor.slice(0, 40);
+
+  // date: look for common formats
+  const dateRegexes = [
+    /(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/,          // 2026-08-10
+    /(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/,          // 08/10/2026
+    /(\d{1,2})[-\/](\d{1,2})[-\/](\d{2})\b/         // 08/10/26
+  ];
+  let isoDate = '';
+  for(const l of lines){
+    for(const rx of dateRegexes){
+      const m = l.match(rx);
+      if(m){
+        let y,mo,d;
+        if(m[1].length === 4){ y=m[1]; mo=m[2]; d=m[3]; }
+        else if(m[3].length === 4){ mo=m[1]; d=m[2]; y=m[3]; }
+        else { mo=m[1]; d=m[2]; y='20'+m[3]; }
+        mo = mo.padStart(2,'0'); d = d.padStart(2,'0');
+        if(+mo>=1 && +mo<=12 && +d>=1 && +d<=31){
+          isoDate = `${y}-${mo}-${d}`;
+        }
+      }
+      if(isoDate) break;
+    }
+    if(isoDate) break;
+  }
+  if(!isoDate){
+    const t = new Date();
+    isoDate = t.toISOString().slice(0,10);
+  }
+
+  // amounts: find all $ numbers
+  const amountRx = /\$?\s?(\d{1,5}\.\d{2})/g;
+  const taxKeywords = /\b(g\s?\.?\s?s\s?\.?\s?t|h\s?\.?\s?s\s?\.?\s?t|pst|qst|tax)\b/i;
+  const totalKeywords = /\b(total|amount due|balance due|grand total)\b/i;
+  const subtotalKeywords = /\bsub\s?total\b/i;
+
+  let total = null, subtotal = null, taxSum = 0, taxFound = false;
+
+  for(const l of lines){
+    const isSubtotal = subtotalKeywords.test(l);
+    const isTotalLine = totalKeywords.test(l) && !isSubtotal;
+    const isTaxLine = taxKeywords.test(l) && !isTotalLine && !isSubtotal;
+
+    const matches = [...l.matchAll(amountRx)].map(m => parseFloat(m[1]));
+    if(matches.length === 0) continue;
+    const val = matches[matches.length-1];
+
+    if(isTotalLine && (total === null || val > total)){
+      total = val;
+    }
+    if(isSubtotal && subtotal === null){
+      subtotal = val;
+    }
+    if(isTaxLine){
+      taxSum += val;
+      taxFound = true;
+    }
+  }
+
+  // fallback: if no explicit total line, use the largest dollar amount on the receipt
+  if(total === null){
+    const allAmounts = [...text.matchAll(amountRx)].map(m => parseFloat(m[1]));
+    if(allAmounts.length) total = Math.max(...allAmounts);
+  }
+
+  // fallback: if GST wasn't readable (faded print, misprint) but we have both
+  // a subtotal and a total, back into it by subtraction instead of leaving it blank
+  if(!taxFound && total !== null && subtotal !== null && total > subtotal){
+    taxSum = total - subtotal;
+    taxFound = true;
+  }
+
+  return {
+    vendor: vendor || '',
+    date: isoDate,
+    total: total !== null ? total.toFixed(2) : '',
+    tax: taxFound ? taxSum.toFixed(2) : '',
+    category: 'Business'
+  };
+}
+
+/* ---------- Review sheet ---------- */
+
+function openReviewSheet(parsed, imageDataUrl){
+  document.getElementById('reviewThumb').src = imageDataUrl;
+  document.getElementById('fVendor').value = parsed.vendor;
+  document.getElementById('fDate').value = parsed.date;
+  document.getElementById('fTotal').value = parsed.total;
+  document.getElementById('fTax').value = parsed.tax;
+  document.getElementById('fCategory').value = parsed.category || 'Business';
+  document.getElementById('overlay').classList.add('show');
+}
+
+document.querySelectorAll('.filter-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    activeFilter = chip.dataset.filter;
+    render();
+  });
+});
+
+document.getElementById('cancelBtn').addEventListener('click', () => {
+  document.getElementById('overlay').classList.remove('show');
+  pendingImage = null;
+});
+
+document.getElementById('saveBtn').addEventListener('click', () => {
+  const entry = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2,7),
+    vendor: document.getElementById('fVendor').value.trim(),
+    date: document.getElementById('fDate').value,
+    total: parseFloat(document.getElementById('fTotal').value) || 0,
+    tax: parseFloat(document.getElementById('fTax').value) || 0,
+    category: document.getElementById('fCategory').value
+  };
+  const entries = loadEntries();
+  entries.push(entry);
+  saveEntries(entries);
+  document.getElementById('overlay').classList.remove('show');
+  pendingImage = null;
+  render();
+});
+
+/* ---------- CSV export ---------- */
+
+document.getElementById('exportBtn').addEventListener('click', () => {
+  const all = loadEntries().sort((a,b) => new Date(a.date) - new Date(b.date));
+  const entries = activeFilter === 'All' ? all : all.filter(e => e.category === activeFilter);
+  if(entries.length === 0){ alert('No receipts to export yet.'); return; }
+
+  let csv = 'Date,Vendor,Category,Total,GST\n';
+  entries.forEach(e => {
+    csv += `${e.date},"${(e.vendor||'').replace(/"/g,'""')}",${e.category},${e.total},${e.tax}\n`;
+  });
+
+  const blob = new Blob([csv], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const suffix = activeFilter === 'All' ? '' : '-' + activeFilter.toLowerCase().replace(' ','-');
+  a.download = `receipts${suffix}-${new Date().toISOString().slice(0,10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+
+render();
+</script>
+</body>
+</html>
