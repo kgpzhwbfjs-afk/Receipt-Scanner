@@ -192,8 +192,9 @@
 
   <div class="filter-row">
     <button class="filter-chip active" data-filter="All">All</button>
-    <button class="filter-chip" data-filter="Business">Business</button>
     <button class="filter-chip" data-filter="Airbnb">Airbnb</button>
+    <button class="filter-chip" data-filter="Business – Use of Home">Home Use</button>
+    <button class="filter-chip" data-filter="Business – Transactions">Business</button>
     <button class="filter-chip" data-filter="Personal">Personal</button>
   </div>
 
@@ -228,12 +229,17 @@
       </div>
       <div class="field">
         <label>File under</label>
-        <select id="fCategory">
-          <option>Business</option>
+        <select id="fFileUnder">
           <option>Airbnb</option>
+          <option>Business – Use of Home</option>
+          <option>Business – Transactions</option>
           <option>Personal</option>
         </select>
       </div>
+    </div>
+    <div class="field" id="categoryField">
+      <label>Category</label>
+      <select id="fCategory"></select>
     </div>
     <div class="sheet-actions">
       <button class="btn-cancel" id="cancelBtn">Discard</button>
@@ -268,7 +274,7 @@ let activeFilter = 'All';
 
 function render(){
   const all = loadEntries().sort((a,b) => new Date(b.date) - new Date(a.date));
-  const entries = activeFilter === 'All' ? all : all.filter(e => e.category === activeFilter);
+  const entries = activeFilter === 'All' ? all : all.filter(e => e.fileUnder === activeFilter);
   const list = document.getElementById('list');
   document.getElementById('countTag').textContent = all.length + (all.length===1 ? ' saved' : ' saved');
 
@@ -280,7 +286,7 @@ function render(){
         <div class="receipt-top">
           <div>
             <div class="receipt-vendor">${escapeHtml(e.vendor || 'Unknown vendor')}</div>
-            <div class="receipt-date">${formatDate(e.date)} · ${escapeHtml(e.category || 'Other')}</div>
+            <div class="receipt-date">${formatDate(e.date)} · ${escapeHtml(e.fileUnder || '')}${e.category ? ' · ' + escapeHtml(e.category) : ''}</div>
           </div>
           <div class="receipt-total">${money(e.total)}</div>
         </div>
@@ -347,7 +353,7 @@ document.getElementById('cameraInput').addEventListener('change', async (ev) => 
       openReviewSheet(parsed, pendingImage);
     } catch(err){
       alert('Could not read that image. You can still add it and fill in the details by hand.');
-      openReviewSheet({vendor:'', date:'', total:'', tax:'', category:'Other'}, pendingImage);
+      openReviewSheet({vendor:'', date:'', total:'', tax:'', fileUnder:'Airbnb'}, pendingImage);
     } finally {
       document.getElementById('statusBox').classList.remove('show');
       ev.target.value = '';
@@ -442,9 +448,33 @@ function parseReceipt(text){
     date: isoDate,
     total: total !== null ? total.toFixed(2) : '',
     tax: taxFound ? taxSum.toFixed(2) : '',
-    category: 'Business'
+    fileUnder: 'Airbnb'
   };
 }
+
+/* ---------- Category lists ---------- */
+
+const CATEGORY_MAP = {
+  'Airbnb': ['Advertising','Insurance','Interest/Bank Charges','Office Expense','Legal/Professional','Administration','Repairs/Maintenance','Supplies'],
+  'Business – Use of Home': ['Electricity/Hydro','Gas','Internet/TV','Insurance','Maintenance','Mortgage Interest','Property Tax'],
+  'Business – Transactions': ['GST','Interest on CC and Bank','Fuel','Vehicle Maintenance','Vehicle Insurance','Meals and Entertainment','Capital Assets','Office','Professional Fees','Mobile/Landline','Travel'],
+  'Personal': ['General']
+};
+
+function populateCategoryOptions(fileUnder, selected){
+  const sel = document.getElementById('fCategory');
+  const opts = CATEGORY_MAP[fileUnder] || CATEGORY_MAP['Personal'];
+  sel.innerHTML = opts.map(o => `<option>${o}</option>`).join('');
+  if(selected && opts.includes(selected)){
+    sel.value = selected;
+  }
+  document.getElementById('categoryField').style.display =
+    (fileUnder === 'Personal') ? 'none' : 'block';
+}
+
+document.getElementById('fFileUnder').addEventListener('change', (e) => {
+  populateCategoryOptions(e.target.value);
+});
 
 /* ---------- Review sheet ---------- */
 
@@ -454,7 +484,8 @@ function openReviewSheet(parsed, imageDataUrl){
   document.getElementById('fDate').value = parsed.date;
   document.getElementById('fTotal').value = parsed.total;
   document.getElementById('fTax').value = parsed.tax;
-  document.getElementById('fCategory').value = parsed.category || 'Business';
+  document.getElementById('fFileUnder').value = parsed.fileUnder || 'Airbnb';
+  populateCategoryOptions(document.getElementById('fFileUnder').value, parsed.category);
   document.getElementById('overlay').classList.add('show');
 }
 
@@ -473,13 +504,15 @@ document.getElementById('cancelBtn').addEventListener('click', () => {
 });
 
 document.getElementById('saveBtn').addEventListener('click', () => {
+  const fileUnder = document.getElementById('fFileUnder').value;
   const entry = {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2,7),
     vendor: document.getElementById('fVendor').value.trim(),
     date: document.getElementById('fDate').value,
     total: parseFloat(document.getElementById('fTotal').value) || 0,
     tax: parseFloat(document.getElementById('fTax').value) || 0,
-    category: document.getElementById('fCategory').value
+    fileUnder: fileUnder,
+    category: fileUnder === 'Personal' ? '' : document.getElementById('fCategory').value
   };
   const entries = loadEntries();
   entries.push(entry);
@@ -493,19 +526,19 @@ document.getElementById('saveBtn').addEventListener('click', () => {
 
 document.getElementById('exportBtn').addEventListener('click', () => {
   const all = loadEntries().sort((a,b) => new Date(a.date) - new Date(b.date));
-  const entries = activeFilter === 'All' ? all : all.filter(e => e.category === activeFilter);
+  const entries = activeFilter === 'All' ? all : all.filter(e => e.fileUnder === activeFilter);
   if(entries.length === 0){ alert('No receipts to export yet.'); return; }
 
-  let csv = 'Date,Vendor,Category,Total,GST\n';
+  let csv = 'Date,Vendor,File Under,Category,Total,GST\n';
   entries.forEach(e => {
-    csv += `${e.date},"${(e.vendor||'').replace(/"/g,'""')}",${e.category},${e.total},${e.tax}\n`;
+    csv += `${e.date},"${(e.vendor||'').replace(/"/g,'""')}",${e.fileUnder||''},${e.category||''},${e.total},${e.tax}\n`;
   });
 
   const blob = new Blob([csv], {type:'text/csv'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const suffix = activeFilter === 'All' ? '' : '-' + activeFilter.toLowerCase().replace(' ','-');
+  const suffix = activeFilter === 'All' ? '' : '-' + activeFilter.toLowerCase().replace(/\s|–/g,'-');
   a.download = `receipts${suffix}-${new Date().toISOString().slice(0,10)}.csv`;
   document.body.appendChild(a);
   a.click();
