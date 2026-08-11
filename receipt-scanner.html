@@ -293,6 +293,7 @@ function render(){
         </div>
         <div class="receipt-tax">GST: ${money(e.tax)}</div>
         <div class="receipt-actions">
+          <button onclick="editEntry('${e.id}')">Edit</button>
           <button onclick="deleteEntry('${e.id}')" class="danger">Delete</button>
         </div>
       </div>
@@ -329,6 +330,20 @@ function deleteEntry(id){
   render();
 }
 
+function editEntry(id){
+  const entry = loadEntries().find(e => e.id === id);
+  if(!entry) return;
+  editingId = id;
+  openReviewSheet({
+    vendor: entry.vendor,
+    date: entry.date,
+    total: entry.total.toFixed(2),
+    tax: entry.tax.toFixed(2),
+    fileUnder: entry.fileUnder,
+    category: entry.category
+  }, null);
+}
+
 /* ---------- OCR + parsing ---------- */
 
 document.getElementById('cameraInput').addEventListener('change', async (ev) => {
@@ -338,6 +353,7 @@ document.getElementById('cameraInput').addEventListener('change', async (ev) => 
   const reader = new FileReader();
   reader.onload = async () => {
     pendingImage = reader.result;
+    editingId = null;
     document.getElementById('statusBox').classList.add('show');
     document.getElementById('statusText').textContent = 'Reading receipt…';
 
@@ -528,14 +544,25 @@ document.getElementById('fFileUnder').addEventListener('change', (e) => {
 
 /* ---------- Review sheet ---------- */
 
+let editingId = null;
+
 function openReviewSheet(parsed, imageDataUrl){
-  document.getElementById('reviewThumb').src = imageDataUrl;
+  const thumb = document.getElementById('reviewThumb');
+  if(imageDataUrl){
+    thumb.src = imageDataUrl;
+    thumb.style.display = 'block';
+  } else {
+    thumb.src = '';
+    thumb.style.display = 'none';
+  }
   document.getElementById('fVendor').value = parsed.vendor;
   document.getElementById('fDate').value = parsed.date;
   document.getElementById('fTotal').value = parsed.total;
   document.getElementById('fTax').value = parsed.tax;
   document.getElementById('fFileUnder').value = parsed.fileUnder || 'Airbnb';
   populateCategoryOptions(document.getElementById('fFileUnder').value, parsed.category);
+  document.querySelector('.sheet h2').textContent = editingId ? 'Edit receipt' : 'Check the details';
+  document.getElementById('saveBtn').textContent = editingId ? 'Save changes' : 'Save receipt';
   document.getElementById('overlay').classList.add('show');
 }
 
@@ -551,12 +578,12 @@ document.querySelectorAll('.filter-chip').forEach(chip => {
 document.getElementById('cancelBtn').addEventListener('click', () => {
   document.getElementById('overlay').classList.remove('show');
   pendingImage = null;
+  editingId = null;
 });
 
 document.getElementById('saveBtn').addEventListener('click', () => {
   const fileUnder = document.getElementById('fFileUnder').value;
-  const entry = {
-    id: Date.now().toString(36) + Math.random().toString(36).slice(2,7),
+  const fields = {
     vendor: document.getElementById('fVendor').value.trim(),
     date: document.getElementById('fDate').value,
     total: parseFloat(document.getElementById('fTotal').value) || 0,
@@ -564,11 +591,19 @@ document.getElementById('saveBtn').addEventListener('click', () => {
     fileUnder: fileUnder,
     category: fileUnder === 'Personal' ? '' : document.getElementById('fCategory').value
   };
+
   const entries = loadEntries();
-  entries.push(entry);
+  if(editingId){
+    const idx = entries.findIndex(e => e.id === editingId);
+    if(idx !== -1) entries[idx] = { ...entries[idx], ...fields };
+  } else {
+    entries.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2,7), ...fields });
+  }
   saveEntries(entries);
+
   document.getElementById('overlay').classList.remove('show');
   pendingImage = null;
+  editingId = null;
   render();
 });
 
