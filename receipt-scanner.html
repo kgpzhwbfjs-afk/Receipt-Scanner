@@ -188,7 +188,7 @@
     </div>
   </div>
 
-  <button class="export-btn" id="exportBtn">Export as 4 spreadsheets (.zip)</button>
+  <button class="export-btn" id="exportBtn">Export as Excel workbook</button>
 
   <div class="filter-row">
     <button class="filter-chip active" data-filter="All">All</button>
@@ -254,7 +254,7 @@
 </footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.0.4/tesseract.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 const STORAGE_KEY = 'receiptBoxEntries';
 let pendingImage = null;
@@ -579,7 +579,7 @@ function csvField(v){
   return /[",\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
 }
 
-function buildSheet(fileUnder, entries){
+function buildSheetRows(fileUnder, entries){
   const categories = CATEGORY_MAP[fileUnder] || [];
   const hasCategories = fileUnder !== 'Personal';
   const header = hasCategories
@@ -588,48 +588,43 @@ function buildSheet(fileUnder, entries){
 
   const rows = entries.map(e => {
     if(hasCategories){
-      const catCells = categories.map(c => c === e.category ? e.total.toFixed(2) : '');
-      return [e.date, e.vendor, ...catCells, e.tax.toFixed(2)];
+      const catCells = categories.map(c => c === e.category ? Number(e.total.toFixed(2)) : '');
+      return [e.date, e.vendor, ...catCells, Number(e.tax.toFixed(2))];
     } else {
-      return [e.date, e.vendor, e.total.toFixed(2), e.tax.toFixed(2)];
+      return [e.date, e.vendor, Number(e.total.toFixed(2)), Number(e.tax.toFixed(2))];
     }
   });
 
-  return [header, ...rows].map(r => r.map(csvField).join(',')).join('\n');
+  return [header, ...rows];
 }
 
-document.getElementById('exportBtn').addEventListener('click', async () => {
+document.getElementById('exportBtn').addEventListener('click', () => {
   const all = loadEntries().sort((a,b) => new Date(a.date) - new Date(b.date));
   if(all.length === 0){ alert('No receipts to export yet.'); return; }
 
   const buckets = ['Airbnb', 'Business – Use of Home', 'Business – Transactions', 'Personal'];
-  const fileNames = {
-    'Airbnb': 'airbnb',
-    'Business – Use of Home': 'business-use-of-home',
-    'Business – Transactions': 'business-transactions',
-    'Personal': 'personal'
+  const sheetNames = {
+    'Airbnb': 'Airbnb',
+    'Business – Use of Home': 'Business - Home',
+    'Business – Transactions': 'Business - Trans',
+    'Personal': 'Personal'
   };
 
-  const zip = new JSZip();
+  const wb = XLSX.utils.book_new();
   let any = false;
+
   buckets.forEach(b => {
     const entries = all.filter(e => e.fileUnder === b);
     if(entries.length === 0) return;
     any = true;
-    zip.file(`${fileNames[b]}.csv`, buildSheet(b, entries));
+    const ws = XLSX.utils.aoa_to_sheet(buildSheetRows(b, entries));
+    XLSX.utils.book_append_sheet(wb, ws, sheetNames[b]);
   });
 
   if(!any){ alert('No receipts to export yet.'); return; }
 
-  const blob = await zip.generateAsync({type:'blob'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `receipts-${new Date().toISOString().slice(0,10)}.zip`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const dateStamp = new Date().toISOString().slice(0,10);
+  XLSX.writeFile(wb, `receipts-${dateStamp}.xlsx`);
 });
 
 render();
